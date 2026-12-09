@@ -1,71 +1,164 @@
-#ifdef _WIN32
-#define NOMINMAX
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#endif
-
 #include "AgroField.hpp"
-#include "CsvExporter.hpp"
-#include <iomanip>
-#include <iostream>
+#include "FieldRenderer.hpp"
+#include "GuiOverlay.hpp"
+#include "imgui.h"
+#include "raylib.h"
+#include "raymath.h"
+#include "rlImGui.h"
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
 
-void printCellSummary(const AgroField& field, int i, int j, const std::string& label) {
-    const CellStatic& st = field.getStaticCell(i, j);
-    CellDynamic dyn = field.evaluateCell(i, j);
+namespace {
 
-    std::cout << "[" << label << "] (" << i << ", " << j << ") | "
-              << "z=" << std::fixed << std::setprecision(2) << st.elevation << " м | "
-              << "зерно=" << std::setprecision(3) << dyn.grain_mass << " кг/м² | "
-              << "солома=" << dyn.straw_mass << " кг/м² | "
-              << "сорняки=" << dyn.weed_mass << " кг/м² | "
-              << "W_зерна=" << std::setprecision(1) << dyn.grain_moisture << "% | "
-              << "W_соломы=" << dyn.straw_moisture << "%\n";
+// Удобная орбитальная камера вокруг поля
+struct OrbitCamera {
+    Vector3 target{50.0f, 0.0f, 50.0f};
+    float distance = 95.0f;
+    float yaw_deg = 45.0f;
+    float pitch_deg = 38.0f;
+
+    void update(Camera3D& cam, bool ui_captures_mouse) {
+        if (!ui_captures_mouse) {
+            float wheel = GetMouseWheelMove();
+            if (std::abs(wheel) > 0.001f) {
+                distance = std::clamp(distance - wheel * 6.0f, 12.0f, 220.0f);
+            }
+
+            if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) {
+                Vector2 delta = GetMouseDelta();
+                yaw_deg -= delta.x * 0.35f;
+                pitch_deg = std::clamp(pitch_deg + delta.y * 0.35f, 10.0f, 85.0f);
+            }
+        }
+
+        // Перемещение центра обзора клавишами WASD / стрелками
+        float move_speed = 45.0f * GetFrameTime();
+        float yaw_rad = yaw_deg * DEG2RAD;
+        Vector3 forward{-std::sin(yaw_rad), 0.0f, -std::cos(yaw_rad)};
+        Vector3 right{std::cos(yaw_rad), 0.0f, -std::sin(yaw_rad)};
+
+        if (IsKeyDown(KEY_W) || IsKeyDown(KEY_UP))    target = Vector3Add(target, Vector3Scale(forward, move_speed));
+        if (IsKeyDown(KEY_S) || IsKeyDown(KEY_DOWN))  target = Vector3Subtract(target, Vector3Scale(forward, move_speed));
+        if (IsKeyDown(KEY_D) || IsKeyDown(KEY_RIGHT)) target = Vector3Add(target, Vector3Scale(right, move_speed));
+        if (IsKeyDown(KEY_A) || IsKeyDown(KEY_LEFT))  target = Vector3Subtract(target, Vector3Scale(right, move_speed));
+
+        target.x = std::clamp(target.x, 0.0f, 100.0f);
+        target.z = std::clamp(target.z, 0.0f, 100.0f);
+
+        float pitch_rad = pitch_deg * DEG2RAD;
+        cam.target = target;
+        cam.position.x = target.x + distance * std::cos(pitch_rad) * std::sin(yaw_rad);
+        cam.position.y = target.y + distance * std::sin(pitch_rad);
+        cam.position.z = target.z + distance * std::cos(pitch_rad) * std::cos(yaw_rad);
+    }
+};
+
+void loadCyrillicFont() {
+#ifdef _WIN32
+    const char* font_path = "C:\\Windows\\Fonts\\segoeui.ttf";
+    if (std::filesystem::exists(font_path)) {
+        ImGuiIO& io = ImGui::GetIO();
+        ImFont* font = io.Fonts->AddFontFromFileTTF(
+            font_path, 18.0f, nullptr, io.Fonts->GetGlyphRangesCyrillic());
+        if (font != nullptr) {
+            io.FontDefault = font;
+        }
+    }
+#endif
 }
 
+} // namespace
+
 int main() {
-#ifdef _WIN32
-    SetConsoleOutputCP(CP_UTF8);
-    SetConsoleCP(CP_UTF8);
-#endif
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
+    InitWindow(1440, 860, "AgroSim 3D — Моделирование агрофона для зерноуборочных комбайнов");
+    SetTargetFPS(60);
 
-    AgroField field(120, 100, 1.0f);
+    rlImGuiSetup(true);
+    loadCyrillicFont();
+
+    // Инициализация модели поля 100 x 100 м (шаг 1 м)
+    AgroField field(100, 100, 1.0f);
     field.setCrop(CropType::WinterWheat);
+    field.time_of_day = 7.5f;
 
-    FieldConfig cfg;
-    cfg.normal_strip_m = 50.0f;
-    cfg.frost_strip_m = 30.0f;
-    field.generate(cfg);
+    UiState ui_state;
+    field.generate(ui_state.field_cfg);
 
-    std::cout << "=== 1. Сравнение полос и времени суток (Озимая пшеница) ===\n";
-    field.time_of_day = 6.5f; // 06:30 утра
-    std::cout << "\nВремя: 06:30 (утренняя роса)\n";
-    printCellSummary(field, 25, 50, "Нормальная полоса ");
-    printCellSummary(field, 65, 50, "Полоса вымерзания ");
+    FieldRenderer renderer;
+    renderer.rebuildGeometry(field);
+    renderer.updateColors(field, ui_state.vis_mode);
 
-    field.time_of_day = 15.0f; // 15:00 дня
-    std::cout << "\nВремя: 15:00 (дневной прогрев)\n";
-    printCellSummary(field, 25, 50, "Нормальная полоса ");
-    printCellSummary(field, 65, 50, "Полоса вымерзания ");
+    GuiOverlay gui;
 
-    std::cout << "\n=== 2. Проверка глобального отключения и точечной правки ===\n";
-    field.frost_strips.enabled = false;
-    printCellSummary(field, 65, 50, "Вымерзание ВЫКЛ   ");
+    Camera3D camera{};
+    camera.up = {0.0f, 1.0f, 0.0f};
+    camera.fovy = 45.0f;
+    camera.projection = CAMERA_PERSPECTIVE;
+    OrbitCamera orbit;
 
-    field.frost_strips.enabled = true;
-    field.toggleAnomalyCell(field.frost_strips, 25, 50); // точечно портим 1 клетку в норме
-    printCellSummary(field, 25, 50, "Точечный очаг (25,50)");
+    int hover_i = -1;
+    int hover_j = -1;
 
-    // Экспорт CSV в папку output/
-    bool ok1 = CsvExporter::exportFullGrid(field, "output/field_1500.csv");
-    bool ok2 = CsvExporter::exportSwathProfile(field, 50, "output/combine_pass_y50.csv");
+    while (!WindowShouldClose()) {
+        ImGuiIO& io = ImGui::GetIO();
 
-    field.time_of_day = 6.5f;
-    bool ok3 = CsvExporter::exportFullGrid(field, "output/field_0630.csv");
+        // Анимация суточного хода времени (если включена)
+        if (ui_state.animate_time) {
+            field.time_of_day += GetFrameTime() * 1.5f;
+            if (field.time_of_day >= 24.0f) field.time_of_day -= 24.0f;
+            renderer.updateColors(field, ui_state.vis_mode);
+        }
 
-    if (ok1 && ok2 && ok3) {
-        std::cout << "\nCSV-файлы сохранены в папку output/: field_0630.csv, field_1500.csv, combine_pass_y50.csv\n";
-    } else {
-        std::cout << "\nОшибка при сохранении CSV-файлов в папку output/\n";
+        // Обновление камеры и определение ячейки под мышью
+        orbit.update(camera, io.WantCaptureMouse);
+
+        if (!io.WantCaptureMouse) {
+            Ray ray = GetScreenToWorldRay(GetMousePosition(), camera);
+            if (!renderer.pickCell(field, ray, hover_i, hover_j)) {
+                hover_i = -1;
+                hover_j = -1;
+            }
+
+            // Точечное редактирование аномалий по ЛКМ
+            if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && field.inBounds(hover_i, hover_j)) {
+                AnomalyLayer* target_layer = &field.frost_strips;
+                if (ui_state.active_brush_layer == 1) target_layer = &field.weed_patches;
+                if (ui_state.active_brush_layer == 2) target_layer = &field.lodging_zones;
+
+                target_layer->enabled = true;
+                float val = ui_state.brush_erase_mode ? 0.0f : 1.0f;
+                field.setAnomalyBrush(*target_layer, hover_i, hover_j, ui_state.brush_radius, val);
+                renderer.updateColors(field, ui_state.vis_mode);
+            }
+        }
+
+        // Рендер 3D-сцены и интерфейса
+        BeginDrawing();
+        ClearBackground({32, 38, 46, 255});
+
+        BeginMode3D(camera);
+        renderer.draw(field, ui_state.show_stalks, ui_state.swath_row_y,
+                      hover_i, hover_j, ui_state.brush_radius);
+        EndMode3D();
+
+        rlImGuiBegin();
+        UiEvents events = gui.draw(field, ui_state, hover_i, hover_j);
+        rlImGuiEnd();
+
+        if (events.rebuild_geometry) {
+            renderer.rebuildGeometry(field);
+        }
+        if (events.update_colors) {
+            renderer.updateColors(field, ui_state.vis_mode);
+        }
+
+        DrawFPS(GetScreenWidth() - 95, 12);
+        EndDrawing();
     }
+
+    rlImGuiShutdown();
+    CloseWindow();
     return 0;
 }
