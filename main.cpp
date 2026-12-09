@@ -1,3 +1,9 @@
+#ifdef _WIN32
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+
 #include "AgroField.hpp"
 #include "CsvExporter.hpp"
 #include <iomanip>
@@ -17,6 +23,11 @@ void printCellSummary(const AgroField& field, int i, int j, const std::string& l
 }
 
 int main() {
+#ifdef _WIN32
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+#endif
+
     AgroField field(120, 100, 1.0f);
     field.setCrop(CropType::WinterWheat);
 
