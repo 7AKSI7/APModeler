@@ -23,12 +23,16 @@ CropParams getDefaultCropParams(CropType type) {
 AgroField::AgroField(int width, int height, float cell_size)
     : width_(width), height_(height), cell_size_(cell_size) {
     current_crop_ = getDefaultCropParams(CropType::WinterWheat);
-    grid_.resize(static_cast<size_t>(width_ * height_));
-
     frost_strips.name = "Полосы вымерзания";
-    weed_patches.name = "Очаги сорняков";
+    weed_patches.name = "Локальные очаги сорняков";
     lodging_zones.name = "Полегание стеблей";
+    resize(width, height);
+}
 
+void AgroField::resize(int width, int height) {
+    width_ = std::max(10, width);
+    height_ = std::max(10, height);
+    grid_.resize(static_cast<size_t>(width_ * height_));
     frost_strips.resize(width_, height_, 0.0f);
     weed_patches.resize(width_, height_, 0.0f);
     lodging_zones.resize(width_, height_, 0.0f);
@@ -47,16 +51,14 @@ const CellStatic& AgroField::getStaticCell(int i, int j) const {
 }
 
 void AgroField::generate(const FieldConfig& cfg) {
-    grid_.resize(static_cast<size_t>(width_ * height_));
-    frost_strips.resize(width_, height_, 0.0f);
-    weed_patches.resize(width_, height_, 0.0f);
-    lodging_zones.resize(width_, height_, 0.0f);
+    resize(width_, height_);
 
     const float field_w = static_cast<float>(width_) * cell_size_;
     const float field_h = static_cast<float>(height_) * cell_size_;
     const float hill_cx = field_w * 0.35f;
     const float hill_cy = field_h * 0.60f;
-    const float two_sigma_sq = 2.0f * cfg.hill_sigma * cfg.hill_sigma;
+    const float effective_sigma = std::min(cfg.hill_sigma, std::min(field_w, field_h) * 0.35f);
+    const float two_sigma_sq = 2.0f * std::max(5.0f, effective_sigma) * std::max(5.0f, effective_sigma);
 
     double elevation_sum = 0.0;
 
@@ -66,7 +68,7 @@ void AgroField::generate(const FieldConfig& cfg) {
             float y = (static_cast<float>(j) + 0.5f) * cell_size_;
 
             // 1. Плавный рельеф (многомасштабный шум + локальный холм)
-            float base_wave = cfg.relief_amplitude * AgroMath::fbm2D(x * 0.015f, y * 0.015f, cfg.seed, 3);
+            float base_wave = cfg.relief_amplitude * AgroMath::fbm2D(x * 0.022f, y * 0.022f, cfg.seed, 3);
             float dx = x - hill_cx;
             float dy = y - hill_cy;
             float hill = cfg.hill_height * std::exp(-(dx * dx + dy * dy) / two_sigma_sq);
@@ -74,20 +76,27 @@ void AgroField::generate(const FieldConfig& cfg) {
 
             // 2. Экспоненциальное затухание плодородия у края поля + плавный шум
             float dist_to_edge = std::min({x, y, field_w - x, field_h - y});
-            float edge_penalty = cfg.edge_drop * std::exp(-dist_to_edge / cfg.edge_decay_length);
-            float fertility_noise = 0.10f * AgroMath::fbm2D(x * 0.025f, y * 0.025f, cfg.seed + 777u, 2);
+            float edge_factor = std::exp(-dist_to_edge / std::max(1.0f, cfg.edge_decay_length));
+            float edge_penalty = cfg.edge_drop * edge_factor;
+            float fertility_noise = 0.10f * AgroMath::fbm2D(x * 0.03f, y * 0.03f, cfg.seed + 777u, 2);
             float smooth_k = AgroMath::clampf(1.0f - edge_penalty + fertility_noise, 0.45f, 1.25f);
+
+            // 3. Перемешанные по всему полю сорняки (плавный фон + экспонента от края)
+            float weed_mix_noise = 0.5f * (1.0f + AgroMath::fbm2D(x * 0.07f, y * 0.07f, cfg.seed + 555u, 3));
+            float diffuse_weed = cfg.diffuse_weed_mass * (0.45f + 1.15f * weed_mix_noise) +
+                                 cfg.edge_weed_boost * edge_factor;
 
             size_t idx = static_cast<size_t>(j * width_ + i);
             grid_[idx].elevation = z;
             grid_[idx].smooth_factor = smooth_k;
+            grid_[idx].diffuse_weed_base = std::max(0.0f, diffuse_weed);
             elevation_sum += static_cast<double>(z);
 
-            // 3. Естественные очаги сорняков и полегания (через порог плавного шума)
-            float weed_n = AgroMath::fbm2D(x * 0.04f, y * 0.04f, cfg.seed + 303u, 2);
-            weed_patches.mask[idx] = AgroMath::smoothstep(0.25f, 0.55f, weed_n);
+            // 4. Локальные очаги сорняков и полегания (через порог плавного шума)
+            float weed_n = AgroMath::fbm2D(x * 0.045f, y * 0.045f, cfg.seed + 303u, 2);
+            weed_patches.mask[idx] = AgroMath::smoothstep(0.28f, 0.58f, weed_n);
 
-            float lodg_n = AgroMath::fbm2D(x * 0.03f, y * 0.03f, cfg.seed + 909u, 2);
+            float lodg_n = AgroMath::fbm2D(x * 0.035f, y * 0.035f, cfg.seed + 909u, 2);
             lodging_zones.mask[idx] = AgroMath::smoothstep(0.35f, 0.65f, lodg_n);
         }
     }
@@ -135,7 +144,6 @@ void AgroField::applyFrostStrips(float normal_width_m, float frost_width_m,
             float s = std::fmod(u, period);
             if (s < 0.0f) s += period;
 
-            // Вход в перемёрзшую полосу на отметке normal_width_m и выход на границе period
             float enter = AgroMath::smoothstep(normal_width_m - transition_m * 0.5f,
                                                normal_width_m + transition_m * 0.5f, s);
             float exit = 1.0f - AgroMath::smoothstep(period - transition_m * 0.5f,
@@ -177,34 +185,42 @@ CellDynamic AgroField::evaluateCell(int i, int j) const {
     float m_weed = weed_patches.getAt(i, j, width_);
     float m_lodg = lodging_zones.getAt(i, j, width_);
 
-    // Базовая биомасса с учётом плавного градиента
-    float base_grain = current_crop_.nominal_grain_mass * st.smooth_factor;
+    float lowland_depth = std::max(0.0f, mean_elevation_ - st.elevation);
+
+    // 1. Сорняки: фоновые перемешанные по полю + локальные очаги + разрастание на вымерзших полосах
+    float diffuse_w = diffuse_weeds_enabled
+                          ? (st.diffuse_weed_base * diffuse_weed_scale + 0.015f * lowland_depth)
+                          : 0.0f;
+    float patch_w = 0.20f * m_weed;
+    float frost_w = 0.14f * m_frost;
+
+    CellDynamic out;
+    out.weed_mass = diffuse_w + patch_w + frost_w;
+
+    // 2. Угнетение культуры при сильной засорённости (конкуренция за влагу и свет)
+    float weed_competition = AgroMath::clampf(1.0f - 0.35f * out.weed_mass, 0.75f, 1.0f);
+
+    float base_grain = current_crop_.nominal_grain_mass * st.smooth_factor * weed_competition;
     float base_straw = base_grain * current_crop_.straw_to_grain_ratio;
 
-    // Влияние вымерзания: зерно падает до 35% от нормы, солома разреживается слабее
     const float frost_grain_drop = 0.65f;
     const float frost_straw_drop = 0.45f;
 
-    CellDynamic out;
     out.grain_mass = base_grain * (1.0f - frost_grain_drop * m_frost);
     out.straw_mass = base_straw * (1.0f - frost_straw_drop * m_frost);
-
-    // На разреженных вымерзших полосах сорняки разрастаются активнее
-    out.weed_mass = 0.02f + 0.18f * m_weed + 0.14f * m_frost;
     out.total_mass = out.grain_mass + out.straw_mass + out.weed_mass;
 
     out.lodging = m_lodg;
     out.stem_height = current_crop_.nominal_height * st.smooth_factor *
                       (1.0f - 0.35f * m_frost) * (1.0f - 0.50f * m_lodg);
 
-    // Суточная динамика влажности + накопление влаги в низинах (z < mean_elevation)
+    // 3. Суточная динамика влажности + сырость в низинах и от зелёных сорняков
     float f_diurnal = AgroMath::diurnalMoistureFactor(time_of_day);
-    float lowland_depth = std::max(0.0f, mean_elevation_ - st.elevation);
 
     out.straw_moisture = current_crop_.min_straw_moisture +
                          current_crop_.diurnal_straw_amp * f_diurnal +
                          1.4f * lowland_depth +
-                         8.0f * out.weed_mass;
+                         9.0f * out.weed_mass;
 
     out.grain_moisture = current_crop_.min_grain_moisture +
                          current_crop_.diurnal_grain_amp * f_diurnal +

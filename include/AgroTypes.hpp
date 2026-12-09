@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -23,9 +24,10 @@ struct CropParams {
 CropParams getDefaultCropParams(CropType type);
 
 struct CellStatic {
-    float elevation = 0.0f;     // z (м)
-    float slope_deg = 0.0f;     // уклон поверхности (град.)
-    float smooth_factor = 1.0f; // плавный коэффициент K_плавн(i, j)
+    float elevation = 0.0f;         // z (м)
+    float slope_deg = 0.0f;         // уклон поверхности (град.)
+    float smooth_factor = 1.0f;     // плавный коэффициент K_плавн(i, j)
+    float diffuse_weed_base = 0.0f; // базовая масса перемешанных сорняков (кг/м²)
 };
 
 struct CellDynamic {
@@ -72,6 +74,10 @@ struct FieldConfig {
     float hill_sigma = 25.0f;        // радиус холма (м)
     float edge_decay_length = 20.0f; // длина затухания у края поля (м)
     float edge_drop = 0.25f;         // просадка урожайности у края [0..1]
+
+    // Перемешанные по полю сорняки (диффузный фон)
+    float diffuse_weed_mass = 0.07f; // средняя масса перемешанных сорняков (кг/м²)
+    float edge_weed_boost = 0.14f;   // усиление засорённости у краёв поля (кг/м²)
 
     // Параметры полос вымерзания
     float normal_strip_m = 50.0f;    // ширина нормальной полосы (м)

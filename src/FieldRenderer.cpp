@@ -7,6 +7,9 @@
 
 namespace {
 
+constexpr float kTwoPi = 6.28318530717958647692f;
+constexpr float kStep120 = 2.09439510239319549231f;
+
 Color lerpColor(Color a, Color b, float t) {
     t = AgroMath::clampf(t, 0.0f, 1.0f);
     return Color{
@@ -17,7 +20,6 @@ Color lerpColor(Color a, Color b, float t) {
     };
 }
 
-// Тепловая карта от красного через жёлтый к зелёному
 Color heatRedYellowGreen(float t) {
     t = AgroMath::clampf(t, 0.0f, 1.0f);
     if (t < 0.5f) {
@@ -26,13 +28,43 @@ Color heatRedYellowGreen(float t) {
     return lerpColor({235, 200, 50, 255}, {45, 175, 75, 255}, (t - 0.5f) * 2.0f);
 }
 
-// Тепловая карта влажности (сухо-жёлтый -> бирюзовый -> глубокий синий)
 Color heatMoisture(float t) {
     t = AgroMath::clampf(t, 0.0f, 1.0f);
     if (t < 0.5f) {
         return lerpColor({225, 195, 95, 255}, {65, 185, 205, 255}, t * 2.0f);
     }
     return lerpColor({65, 185, 205, 255}, {30, 75, 195, 255}, (t - 0.5f) * 2.0f);
+}
+
+// Объёмный 3D-пучок из 3 разведённых под 120° лепестков с наклоном наружу
+// Виден с любого угла обзора (включая вид сверху и вдоль осей)
+void emitVolumetricTuft(float rx, float ry, float rz,
+                        float tilt_x, float tilt_z,
+                        float height, float half_w, float splay_r,
+                        float yaw_offset, Color root_col, Color tip_col) {
+    float top_cx = rx + tilt_x;
+    float top_cy = ry + height;
+    float top_cz = rz + tilt_z;
+
+    for (int k = 0; k < 3; ++k) {
+        float a = yaw_offset + static_cast<float>(k) * kStep120;
+        float dx = std::cos(a);
+        float dz = std::sin(a);
+        float px = -dz;
+        float pz = dx;
+
+        float bx = rx + dx * 0.03f;
+        float bz = rz + dz * 0.03f;
+
+        float tx = top_cx + dx * splay_r;
+        float tz = top_cz + dz * splay_r;
+
+        rlColor4ub(root_col.r, root_col.g, root_col.b, 255);
+        rlVertex3f(bx - px * half_w, ry, bz - pz * half_w);
+        rlVertex3f(bx + px * half_w, ry, bz + pz * half_w);
+        rlColor4ub(tip_col.r, tip_col.g, tip_col.b, 255);
+        rlVertex3f(tx, top_cy, tz);
+    }
 }
 
 } // namespace
@@ -74,7 +106,6 @@ void FieldRenderer::rebuildGeometry(const AgroField& field) {
     terrain_mesh_.colors = static_cast<unsigned char*>(MemAlloc(total_verts * 4 * sizeof(unsigned char)));
     terrain_mesh_.indices = static_cast<unsigned short*>(MemAlloc(total_tris * 3 * sizeof(unsigned short)));
 
-    // 1. Вершины сетки (высота в узле = среднее соседних ячеек)
     for (int j = 0; j <= h; ++j) {
         for (int i = 0; i <= w; ++i) {
             float sum_z = 0.0f;
@@ -107,7 +138,6 @@ void FieldRenderer::rebuildGeometry(const AgroField& field) {
         }
     }
 
-    // 2. Индексы треугольников (против часовой стрелки при взгляде сверху +Y)
     int idx_ptr = 0;
     for (int j = 0; j < h; ++j) {
         for (int i = 0; i < w; ++i) {
@@ -126,7 +156,6 @@ void FieldRenderer::rebuildGeometry(const AgroField& field) {
         }
     }
 
-    // 3. Нормали для корректного освещения холмов и лощин
     for (int j = 0; j <= h; ++j) {
         int jm = std::max(0, j - 1);
         int jp = std::min(h, j + 1);
@@ -160,15 +189,11 @@ Color FieldRenderer::computeCellColor(const AgroField& field, int i, int j, VisM
 
     switch (mode) {
         case VisMode::Realistic: {
-            // Золотисто-пшеничный базовый тон почвы/стерни
-            Color base = {178, 148, 72, 255};
-            // Вымерзшая полоса — более тёмная открытая почва
-            base = lerpColor(base, {105, 86, 62, 255}, m_frost * 0.85f);
-            // Зелень сорняков
-            base = lerpColor(base, {72, 135, 58, 255}, AgroMath::clampf(dyn.weed_mass * 2.2f, 0.0f, 0.75f));
-            // Эффект намокания от утренней росы (потемнение поверхности)
+            Color base = {174, 145, 70, 255};
+            base = lerpColor(base, {102, 84, 60, 255}, m_frost * 0.85f);
+            base = lerpColor(base, {74, 136, 56, 255}, AgroMath::clampf(dyn.weed_mass * 2.0f, 0.0f, 0.72f));
             float wet = AgroMath::clampf((dyn.straw_moisture - 14.0f) / 18.0f, 0.0f, 1.0f);
-            base = lerpColor(base, {75, 65, 45, 255}, wet * 0.35f);
+            base = lerpColor(base, {72, 62, 44, 255}, wet * 0.35f);
             return base;
         }
         case VisMode::GrainYield: {
@@ -201,7 +226,6 @@ void FieldRenderer::updateColors(const AgroField& field, VisMode mode) {
     const int h = field.getHeight();
     const int vx_count = w + 1;
 
-    // Предрасчёт цветов ячеек
     std::vector<Color> cell_colors(static_cast<size_t>(w * h));
     for (int j = 0; j < h; ++j) {
         for (int i = 0; i < w; ++i) {
@@ -209,7 +233,6 @@ void FieldRenderer::updateColors(const AgroField& field, VisMode mode) {
         }
     }
 
-    // Усреднение в вершинах сетки
     for (int j = 0; j <= h; ++j) {
         for (int i = 0; i <= w; ++i) {
             int r = 0, g = 0, b = 0, cnt = 0;
@@ -243,6 +266,13 @@ void FieldRenderer::drawCropStalks(const AgroField& field) const {
     const int h = field.getHeight();
     const float cs = field.getCellSize();
 
+    // Позиции под-пучков внутри квадрата 1x1 м для естественной густоты
+    const float sub_offsets[3][2] = {
+        {-0.24f, -0.20f},
+        { 0.25f, -0.15f},
+        { 0.00f,  0.24f}
+    };
+
     rlDisableBackfaceCulling();
     rlBegin(RL_TRIANGLES);
 
@@ -251,43 +281,51 @@ void FieldRenderer::drawCropStalks(const AgroField& field) const {
             const CellStatic& st = field.getStaticCell(i, j);
             CellDynamic dyn = field.evaluateCell(i, j);
 
-            // Прореживание на сильно вымерзших участках
             float density = AgroMath::clampf((dyn.grain_mass + dyn.straw_mass) / 0.85f, 0.15f, 1.0f);
-            if (density < 0.22f && ((i + j) % 2 == 0)) continue;
-
             float cx = (static_cast<float>(i) + 0.5f) * cs;
             float cz = (static_cast<float>(j) + 0.5f) * cs;
             float base_y = st.elevation;
 
-            // Высота и наклон при полегании
-            float stalk_h = dyn.stem_height * 1.35f;
-            float tilt = dyn.lodging * stalk_h * 0.75f;
-            float half_w = 0.14f * cs * density;
+            // Детерминированный поворот кустов в ячейке
+            float cell_yaw = static_cast<float>((i * 73 + j * 137) % 360) * DEG2RAD;
 
-            // Цвет колоса зависит от влажности и засорённости
+            // 1. Основная культура (колосья) — 1..3 объёмных 3D-пучка в ячейке
+            int crop_tufts = (density < 0.35f) ? 1 : ((density < 0.68f) ? 2 : 3);
+            float stalk_h = dyn.stem_height * 1.25f * (1.0f - 0.45f * dyn.lodging);
+            float tilt_x = dyn.lodging * dyn.stem_height * 0.70f;
+            float tilt_z = tilt_x * 0.35f;
+
             float wet = AgroMath::clampf((dyn.straw_moisture - 14.0f) / 16.0f, 0.0f, 1.0f);
-            Color tip = lerpColor({238, 198, 72, 255}, {165, 145, 65, 255}, wet);
-            if (dyn.weed_mass > 0.14f) {
-                tip = lerpColor(tip, {85, 165, 65, 255}, 0.55f);
+            Color crop_tip = lerpColor({242, 202, 74, 255}, {172, 148, 66, 255}, wet);
+            Color crop_root = {132, 114, 52, 255};
+
+            for (int t = 0; t < crop_tufts; ++t) {
+                float ox = cx + sub_offsets[t][0] * cs;
+                float oz = cz + sub_offsets[t][1] * cs;
+                emitVolumetricTuft(ox, base_y, oz,
+                                   tilt_x, tilt_z,
+                                   stalk_h, 0.065f * cs, 0.15f * cs,
+                                   cell_yaw + static_cast<float>(t) * 0.7f,
+                                   crop_root, crop_tip);
             }
-            Color root = {130, 115, 55, 255};
 
-            float top_x = cx + tilt;
-            float top_y = base_y + stalk_h * (1.0f - 0.45f * dyn.lodging);
-            float top_z = cz + tilt * 0.4f;
+            // 2. Перемешанные и очаговые сорняки (зелёные побеги прямо среди колосьев)
+            if (dyn.weed_mass > 0.035f) {
+                int weed_tufts = (dyn.weed_mass > 0.16f) ? 2 : 1;
+                float weed_h = std::min(stalk_h * 0.92f, 0.35f + dyn.weed_mass * 2.1f);
+                Color weed_root = {48, 96, 38, 255};
+                Color weed_tip = {88, 178, 66, 255};
 
-            // Крестообразный 3D-пучок из 2 треугольников
-            rlColor4ub(root.r, root.g, root.b, 255);
-            rlVertex3f(cx - half_w, base_y, cz);
-            rlVertex3f(cx + half_w, base_y, cz);
-            rlColor4ub(tip.r, tip.g, tip.b, 255);
-            rlVertex3f(top_x, top_y, top_z);
-
-            rlColor4ub(root.r, root.g, root.b, 255);
-            rlVertex3f(cx, base_y, cz - half_w);
-            rlVertex3f(cx, base_y, cz + half_w);
-            rlColor4ub(tip.r, tip.g, tip.b, 255);
-            rlVertex3f(top_x, top_y, top_z);
+                for (int wt = 0; wt < weed_tufts; ++wt) {
+                    float wox = cx + ((wt == 0) ? -0.14f : 0.18f) * cs;
+                    float woz = cz + ((wt == 0) ?  0.16f : -0.22f) * cs;
+                    emitVolumetricTuft(wox, base_y, woz,
+                                       tilt_x * 0.5f, tilt_z * 0.5f,
+                                       weed_h, 0.075f * cs, 0.18f * cs,
+                                       cell_yaw + 0.55f + static_cast<float>(wt) * 1.2f,
+                                       weed_root, weed_tip);
+                }
+            }
         }
     }
 
@@ -305,8 +343,8 @@ void FieldRenderer::drawSwathLine(const AgroField& field, int row_y) const {
     for (int i = 0; i < w - 1; ++i) {
         float x0 = (static_cast<float>(i) + 0.5f) * cs;
         float x1 = (static_cast<float>(i + 1) + 0.5f) * cs;
-        float y0 = field.getStaticCell(i, row_y).elevation + 0.18f;
-        float y1 = field.getStaticCell(i + 1, row_y).elevation + 0.18f;
+        float y0 = field.getStaticCell(i, row_y).elevation + 0.22f;
+        float y1 = field.getStaticCell(i + 1, row_y).elevation + 0.22f;
 
         DrawLine3D({x0, y0, z}, {x1, y1, z}, {255, 65, 55, 255});
     }
