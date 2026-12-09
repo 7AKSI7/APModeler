@@ -55,13 +55,17 @@ int main() {
     field.toggleAnomalyCell(field.frost_strips, 25, 50); // точечно портим 1 клетку в норме
     printCellSummary(field, 25, 50, "Точечный очаг (25,50)");
 
-    // Экспорт CSV для проверки и графиков
-    CsvExporter::exportFullGrid(field, "field_1500.csv");
-    CsvExporter::exportSwathProfile(field, 50, "combine_pass_y50.csv");
+    // Экспорт CSV в папку output/
+    bool ok1 = CsvExporter::exportFullGrid(field, "output/field_1500.csv");
+    bool ok2 = CsvExporter::exportSwathProfile(field, 50, "output/combine_pass_y50.csv");
 
     field.time_of_day = 6.5f;
-    CsvExporter::exportFullGrid(field, "field_0630.csv");
+    bool ok3 = CsvExporter::exportFullGrid(field, "output/field_0630.csv");
 
-    std::cout << "\nCSV-файлы сохранены: field_0630.csv, field_1500.csv, combine_pass_y50.csv\n";
+    if (ok1 && ok2 && ok3) {
+        std::cout << "\nCSV-файлы сохранены в папку output/: field_0630.csv, field_1500.csv, combine_pass_y50.csv\n";
+    } else {
+        std::cout << "\nОшибка при сохранении CSV-файлов в папку output/\n";
+    }
     return 0;
 }

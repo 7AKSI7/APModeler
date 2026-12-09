@@ -1,10 +1,26 @@
 #include "CsvExporter.hpp"
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <system_error>
 
 namespace CsvExporter {
 
+namespace {
+bool ensureParentDirectory(const std::string& filepath) {
+    std::filesystem::path path(filepath);
+    if (path.has_parent_path()) {
+        std::error_code ec;
+        std::filesystem::create_directories(path.parent_path(), ec);
+        if (ec) return false;
+    }
+    return true;
+}
+} // namespace
+
 bool exportFullGrid(const AgroField& field, const std::string& filepath) {
+    if (!ensureParentDirectory(filepath)) return false;
+
     std::ofstream out(filepath);
     if (!out.is_open()) return false;
 
@@ -36,6 +52,7 @@ bool exportFullGrid(const AgroField& field, const std::string& filepath) {
 
 bool exportSwathProfile(const AgroField& field, int row_y, const std::string& filepath) {
     if (row_y < 0 || row_y >= field.getHeight()) return false;
+    if (!ensureParentDirectory(filepath)) return false;
 
     std::ofstream out(filepath);
     if (!out.is_open()) return false;
