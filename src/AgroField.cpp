@@ -11,13 +11,13 @@ constexpr float kRadToDeg = 180.0f / 3.14159265358979323846f;
 CropParams getDefaultCropParams(CropType type) {
     switch (type) {
         case CropType::WinterWheat:
-            return {"Озимая пшеница", 0.45f, 1.25f, 0.85f, 13.5f, 14.0f, 3.0f, 14.0f};
+            return {CropType::WinterWheat, "Озимая пшеница", 0.45f, 1.25f, 0.85f, 13.5f, 14.0f, 3.0f, 14.0f};
         case CropType::SpringBarley:
-            return {"Яровой ячмень", 0.38f, 1.10f, 0.70f, 14.0f, 15.0f, 2.8f, 13.0f};
+            return {CropType::SpringBarley, "Яровой ячмень", 0.38f, 1.10f, 0.70f, 14.0f, 15.0f, 2.8f, 13.0f};
         case CropType::Oats:
-            return {"Овёс", 0.32f, 1.40f, 0.95f, 14.5f, 16.5f, 3.2f, 15.0f};
+            return {CropType::Oats, "Овёс", 0.32f, 1.40f, 0.95f, 14.5f, 16.5f, 3.2f, 15.0f};
     }
-    return {"Озимая пшеница", 0.45f, 1.25f, 0.85f, 13.5f, 14.0f, 3.0f, 14.0f};
+    return {CropType::WinterWheat, "Озимая пшеница", 0.45f, 1.25f, 0.85f, 13.5f, 14.0f, 3.0f, 14.0f};
 }
 
 AgroField::AgroField(int width, int height, float cell_size)

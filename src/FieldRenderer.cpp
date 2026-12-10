@@ -7,8 +7,8 @@
 
 namespace {
 
-constexpr float kTwoPi = 6.28318530717958647692f;
 constexpr float kStep120 = 2.09439510239319549231f;
+constexpr float kStep90  = 1.57079632679489661923f;
 
 Color lerpColor(Color a, Color b, float t) {
     t = AgroMath::clampf(t, 0.0f, 1.0f);
@@ -36,15 +36,166 @@ Color heatMoisture(float t) {
     return lerpColor({65, 185, 205, 255}, {30, 75, 195, 255}, (t - 0.5f) * 2.0f);
 }
 
-// Объёмный 3D-пучок из 3 разведённых под 120° лепестков с наклоном наружу
-// Виден с любого угла обзора (включая вид сверху и вдоль осей)
-void emitVolumetricTuft(float rx, float ry, float rz,
-                        float tilt_x, float tilt_z,
-                        float height, float half_w, float splay_r,
-                        float yaw_offset, Color root_col, Color tip_col) {
-    float top_cx = rx + tilt_x;
-    float top_cy = ry + height;
-    float top_cz = rz + tilt_z;
+// 1. Озимая пшеница: плотные прямостоячие стебли + утолщённый тяжелый колос сверху
+void emitWheatTuft(float rx, float ry, float rz,
+                   float tilt_x, float tilt_z,
+                   float height, float cs, float yaw_offset,
+                   float wet) {
+    Color root_col = {138, 108, 44, 255};
+    Color stem_col = lerpColor({234, 182, 54, 255}, {166, 136, 56, 255}, wet);
+    Color ear_col  = lerpColor({252, 212, 76, 255}, {182, 152, 66, 255}, wet);
+
+    float half_w = 0.055f * cs;
+    float splay_r = 0.11f * cs;
+
+    for (int k = 0; k < 3; ++k) {
+        float a = yaw_offset + static_cast<float>(k) * kStep120;
+        float dx = std::cos(a);
+        float dz = std::sin(a);
+        float px = -dz;
+        float pz = dx;
+
+        // Основной стебель
+        float bx = rx + dx * 0.025f;
+        float bz = rz + dz * 0.025f;
+        float tx = rx + tilt_x + dx * splay_r;
+        float ty = ry + height;
+        float tz = rz + tilt_z + dz * splay_r;
+
+        rlColor4ub(root_col.r, root_col.g, root_col.b, 255);
+        rlVertex3f(bx - px * half_w, ry, bz - pz * half_w);
+        rlVertex3f(bx + px * half_w, ry, bz + pz * half_w);
+        rlColor4ub(stem_col.r, stem_col.g, stem_col.b, 255);
+        rlVertex3f(tx, ty, tz);
+
+        // Утолщённый колос в верхней трети стебля (веретенообразный флажок)
+        float ear_base_x = rx + tilt_x * 0.65f + dx * (splay_r * 0.65f);
+        float ear_base_y = ry + height * 0.66f;
+        float ear_base_z = rz + tilt_z * 0.65f + dz * (splay_r * 0.65f);
+        float ear_w = 0.095f * cs;
+
+        rlColor4ub(stem_col.r, stem_col.g, stem_col.b, 255);
+        rlVertex3f(ear_base_x - px * ear_w, ear_base_y, ear_base_z - pz * ear_w);
+        rlVertex3f(ear_base_x + px * ear_w, ear_base_y, ear_base_z + pz * ear_w);
+        rlColor4ub(ear_col.r, ear_col.g, ear_col.b, 255);
+        rlVertex3f(tx + dx * 0.02f, ty + height * 0.06f, tz + dz * 0.02f);
+    }
+}
+
+// 2. Яровой ячмень: светло-соломенный, поникающий (склонённый) колос + длинные ости
+void emitBarleyTuft(float rx, float ry, float rz,
+                    float tilt_x, float tilt_z,
+                    float height, float cs, float yaw_offset,
+                    float wet) {
+    Color root_col = {148, 144, 84, 255};
+    Color stem_col = lerpColor({236, 224, 134, 255}, {175, 168, 98, 255}, wet);
+    Color awn_col  = lerpColor({252, 246, 188, 255}, {195, 190, 135, 255}, wet);
+
+    float half_w = 0.055f * cs;
+    float splay_r = 0.13f * cs;
+
+    for (int k = 0; k < 3; ++k) {
+        float a = yaw_offset + static_cast<float>(k) * kStep120;
+        float dx = std::cos(a);
+        float dz = std::sin(a);
+        float px = -dz;
+        float pz = dx;
+
+        // Стебель до изгиба колоса
+        float bx = rx + dx * 0.03f;
+        float bz = rz + dz * 0.03f;
+        float neck_x = rx + tilt_x * 0.8f + dx * splay_r;
+        float neck_y = ry + height * 0.88f;
+        float neck_z = rz + tilt_z * 0.8f + dz * splay_r;
+
+        rlColor4ub(root_col.r, root_col.g, root_col.b, 255);
+        rlVertex3f(bx - px * half_w, ry, bz - pz * half_w);
+        rlVertex3f(bx + px * half_w, ry, bz + pz * half_w);
+        rlColor4ub(stem_col.r, stem_col.g, stem_col.b, 255);
+        rlVertex3f(neck_x, neck_y, neck_z);
+
+        // Поникающий колос с длинными остями, свешивающийся в сторону
+        float droop_x = neck_x + dx * (0.16f * cs) + tilt_x * 0.35f;
+        float droop_y = neck_y - height * 0.14f;
+        float droop_z = neck_z + dz * (0.16f * cs) + tilt_z * 0.35f;
+        float head_w = 0.065f * cs;
+
+        rlColor4ub(stem_col.r, stem_col.g, stem_col.b, 255);
+        rlVertex3f(neck_x - px * head_w, neck_y, neck_z - pz * head_w);
+        rlVertex3f(neck_x + px * head_w, neck_y, neck_z + pz * head_w);
+        rlColor4ub(awn_col.r, awn_col.g, awn_col.b, 255);
+        rlVertex3f(droop_x, droop_y, droop_z);
+    }
+}
+
+// 3. Овёс: высокий стебель зеленовато-золотистого тона + широкая раскидистая метёлка
+void emitOatsTuft(float rx, float ry, float rz,
+                  float tilt_x, float tilt_z,
+                  float height, float cs, float yaw_offset,
+                  float wet) {
+    Color root_col    = {106, 132, 62, 255};
+    Color stem_col    = lerpColor({196, 214, 112, 255}, {142, 160, 78, 255}, wet);
+    Color panicle_col = lerpColor({228, 238, 154, 255}, {168, 180, 102, 255}, wet);
+
+    float half_w = 0.048f * cs;
+    float splay_r = 0.09f * cs;
+
+    // 1. Высокий стройный стебель (3 грани)
+    for (int k = 0; k < 3; ++k) {
+        float a = yaw_offset + static_cast<float>(k) * kStep120;
+        float dx = std::cos(a);
+        float dz = std::sin(a);
+        float px = -dz;
+        float pz = dx;
+
+        float bx = rx + dx * 0.02f;
+        float bz = rz + dz * 0.02f;
+        float tx = rx + tilt_x + dx * splay_r;
+        float ty = ry + height;
+        float tz = rz + tilt_z + dz * splay_r;
+
+        rlColor4ub(root_col.r, root_col.g, root_col.b, 255);
+        rlVertex3f(bx - px * half_w, ry, bz - pz * half_w);
+        rlVertex3f(bx + px * half_w, ry, bz + pz * half_w);
+        rlColor4ub(stem_col.r, stem_col.g, stem_col.b, 255);
+        rlVertex3f(tx, ty, tz);
+    }
+
+    // 2. Раскидистая метёлка из 4 широко разведённых веточек в верхней части
+    float node_x = rx + tilt_x * 0.72f;
+    float node_y = ry + height * 0.72f;
+    float node_z = rz + tilt_z * 0.72f;
+    float branch_w = 0.045f * cs;
+    float spread = 0.24f * cs;
+
+    for (int b = 0; b < 4; ++b) {
+        float a = yaw_offset + 0.35f + static_cast<float>(b) * kStep90;
+        float dx = std::cos(a);
+        float dz = std::sin(a);
+        float px = -dz;
+        float pz = dx;
+
+        float tip_x = node_x + tilt_x * 0.25f + dx * spread;
+        float tip_y = node_y + height * ((b % 2 == 0) ? 0.24f : 0.16f);
+        float tip_z = node_z + tilt_z * 0.25f + dz * spread;
+
+        rlColor4ub(stem_col.r, stem_col.g, stem_col.b, 255);
+        rlVertex3f(node_x - px * branch_w, node_y, node_z - pz * branch_w);
+        rlVertex3f(node_x + px * branch_w, node_y, node_z + pz * branch_w);
+        rlColor4ub(panicle_col.r, panicle_col.g, panicle_col.b, 255);
+        rlVertex3f(tip_x, tip_y, tip_z);
+    }
+}
+
+// Зелёные пучки перемешанных и очаговых сорняков (широколистные раскидистые розетки)
+void emitWeedTuft(float rx, float ry, float rz,
+                  float tilt_x, float tilt_z,
+                  float height, float cs, float yaw_offset) {
+    Color weed_root = {44, 92, 34, 255};
+    Color weed_tip  = {86, 178, 64, 255};
+
+    float half_w = 0.085f * cs;
+    float splay_r = 0.21f * cs;
 
     for (int k = 0; k < 3; ++k) {
         float a = yaw_offset + static_cast<float>(k) * kStep120;
@@ -55,15 +206,15 @@ void emitVolumetricTuft(float rx, float ry, float rz,
 
         float bx = rx + dx * 0.03f;
         float bz = rz + dz * 0.03f;
+        float tx = rx + tilt_x + dx * splay_r;
+        float ty = ry + height;
+        float tz = rz + tilt_z + dz * splay_r;
 
-        float tx = top_cx + dx * splay_r;
-        float tz = top_cz + dz * splay_r;
-
-        rlColor4ub(root_col.r, root_col.g, root_col.b, 255);
+        rlColor4ub(weed_root.r, weed_root.g, weed_root.b, 255);
         rlVertex3f(bx - px * half_w, ry, bz - pz * half_w);
         rlVertex3f(bx + px * half_w, ry, bz + pz * half_w);
-        rlColor4ub(tip_col.r, tip_col.g, tip_col.b, 255);
-        rlVertex3f(tx, top_cy, tz);
+        rlColor4ub(weed_tip.r, weed_tip.g, weed_tip.b, 255);
+        rlVertex3f(tx, ty, tz);
     }
 }
 
@@ -189,7 +340,13 @@ Color FieldRenderer::computeCellColor(const AgroField& field, int i, int j, VisM
 
     switch (mode) {
         case VisMode::Realistic: {
-            Color base = {174, 145, 70, 255};
+            Color base = {178, 144, 64, 255}; // Озимая пшеница
+            if (field.getCrop().type == CropType::SpringBarley) {
+                base = {192, 178, 96, 255};   // Яровой ячмень (светло-соломенный)
+            } else if (field.getCrop().type == CropType::Oats) {
+                base = {152, 168, 76, 255};   // Овёс (зеленовато-золотистый)
+            }
+
             base = lerpColor(base, {102, 84, 60, 255}, m_frost * 0.85f);
             base = lerpColor(base, {74, 136, 56, 255}, AgroMath::clampf(dyn.weed_mass * 2.0f, 0.0f, 0.72f));
             float wet = AgroMath::clampf((dyn.straw_moisture - 14.0f) / 18.0f, 0.0f, 1.0f);
@@ -265,8 +422,8 @@ void FieldRenderer::drawCropStalks(const AgroField& field) const {
     const int w = field.getWidth();
     const int h = field.getHeight();
     const float cs = field.getCellSize();
+    const CropType crop_type = field.getCrop().type;
 
-    // Позиции под-пучков внутри квадрата 1x1 м для естественной густоты
     const float sub_offsets[3][2] = {
         {-0.24f, -0.20f},
         { 0.25f, -0.15f},
@@ -286,44 +443,39 @@ void FieldRenderer::drawCropStalks(const AgroField& field) const {
             float cz = (static_cast<float>(j) + 0.5f) * cs;
             float base_y = st.elevation;
 
-            // Детерминированный поворот кустов в ячейке
             float cell_yaw = static_cast<float>((i * 73 + j * 137) % 360) * DEG2RAD;
 
-            // 1. Основная культура (колосья) — 1..3 объёмных 3D-пучка в ячейке
             int crop_tufts = (density < 0.35f) ? 1 : ((density < 0.68f) ? 2 : 3);
             float stalk_h = dyn.stem_height * 1.25f * (1.0f - 0.45f * dyn.lodging);
             float tilt_x = dyn.lodging * dyn.stem_height * 0.70f;
             float tilt_z = tilt_x * 0.35f;
-
             float wet = AgroMath::clampf((dyn.straw_moisture - 14.0f) / 16.0f, 0.0f, 1.0f);
-            Color crop_tip = lerpColor({242, 202, 74, 255}, {172, 148, 66, 255}, wet);
-            Color crop_root = {132, 114, 52, 255};
 
             for (int t = 0; t < crop_tufts; ++t) {
                 float ox = cx + sub_offsets[t][0] * cs;
                 float oz = cz + sub_offsets[t][1] * cs;
-                emitVolumetricTuft(ox, base_y, oz,
-                                   tilt_x, tilt_z,
-                                   stalk_h, 0.065f * cs, 0.15f * cs,
-                                   cell_yaw + static_cast<float>(t) * 0.7f,
-                                   crop_root, crop_tip);
+                float tuft_yaw = cell_yaw + static_cast<float>(t) * 0.75f;
+
+                if (crop_type == CropType::WinterWheat) {
+                    emitWheatTuft(ox, base_y, oz, tilt_x, tilt_z, stalk_h, cs, tuft_yaw, wet);
+                } else if (crop_type == CropType::SpringBarley) {
+                    emitBarleyTuft(ox, base_y, oz, tilt_x, tilt_z, stalk_h, cs, tuft_yaw, wet);
+                } else {
+                    emitOatsTuft(ox, base_y, oz, tilt_x, tilt_z, stalk_h, cs, tuft_yaw, wet);
+                }
             }
 
-            // 2. Перемешанные и очаговые сорняки (зелёные побеги прямо среди колосьев)
+            // Перемешанные и очаговые сорняки среди колосьев
             if (dyn.weed_mass > 0.035f) {
                 int weed_tufts = (dyn.weed_mass > 0.16f) ? 2 : 1;
-                float weed_h = std::min(stalk_h * 0.92f, 0.35f + dyn.weed_mass * 2.1f);
-                Color weed_root = {48, 96, 38, 255};
-                Color weed_tip = {88, 178, 66, 255};
+                float weed_h = std::min(stalk_h * 0.90f, 0.35f + dyn.weed_mass * 2.1f);
 
                 for (int wt = 0; wt < weed_tufts; ++wt) {
                     float wox = cx + ((wt == 0) ? -0.14f : 0.18f) * cs;
                     float woz = cz + ((wt == 0) ?  0.16f : -0.22f) * cs;
-                    emitVolumetricTuft(wox, base_y, woz,
-                                       tilt_x * 0.5f, tilt_z * 0.5f,
-                                       weed_h, 0.075f * cs, 0.18f * cs,
-                                       cell_yaw + 0.55f + static_cast<float>(wt) * 1.2f,
-                                       weed_root, weed_tip);
+                    emitWeedTuft(wox, base_y, woz,
+                                 tilt_x * 0.5f, tilt_z * 0.5f,
+                                 weed_h, cs, cell_yaw + 0.55f + static_cast<float>(wt) * 1.2f);
                 }
             }
         }

@@ -11,6 +11,7 @@ enum class CropType {
 };
 
 struct CropParams {
+    CropType type = CropType::WinterWheat;
     std::string name;
     float nominal_grain_mass = 0.45f;   // кг/м²
     float straw_to_grain_ratio = 1.25f; // коэффициент соломистости
